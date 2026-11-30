@@ -198,6 +198,25 @@ async function feed(db,url,me){
  const rows=await stmt(db,sql,...args).all();
  return {items:rows.results.slice(0,limit).map(p=>publicPostData({...p,visible:!!p.visible,liked:!!p.liked,saved:!!p.saved})),has_more:rows.results.length>limit};
 }
+async function topCreators(db,url,me){
+ const raw=url.searchParams.get('offset')||'0',offset=Number(raw);
+ if(!Number.isInteger(offset)||offset<0||offset>10000)bad(400,'Invalid creator offset.');
+ const date=new Date(),start=new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth(),1));
+ const end=new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,1));
+ const rows=await stmt(db,
+  "SELECT c.user_id,c.username,c.display_name,CASE WHEN c.avatar_path IS NOT NULL OR c.avatar_key IS NOT NULL THEN 1 ELSE 0 END has_avatar,"+
+  "COUNT(p.id) monthly_creations,EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.creator_id=c.user_id) followed "+
+  "FROM profiles c JOIN posts p ON p.creator_id=c.user_id "+
+  "WHERE c.is_private=0 AND p.status='approved' AND p.visible=1 "+
+  "AND NOT EXISTS(SELECT 1 FROM account_lifecycle a WHERE a.user_id=c.user_id) "+
+  "AND datetime(p.created_at)>=datetime(?) AND datetime(p.created_at)<datetime(?) "+
+  "GROUP BY c.user_id,c.username,c.display_name,c.avatar_path,c.avatar_key "+
+  "ORDER BY monthly_creations DESC,c.user_id ASC LIMIT 21 OFFSET ?",
+  me?.id||'',start.toISOString(),end.toISOString(),offset).all();
+ return {month:start.toISOString().slice(0,7),period_start:start.toISOString(),period_end:end.toISOString(),
+  items:rows.results.slice(0,20).map((r,i)=>({user_id:r.user_id,username:r.username,display_name:r.display_name,
+   has_avatar:!!r.has_avatar,monthly_creations:asInt(r.monthly_creations),followed:!!r.followed,rank:offset+i+1})),has_more:rows.results.length>20};
+}
 async function discover(db,url,me){
  const kind=url.searchParams.get('kind')||'all',sort=url.searchParams.get('sort')||'latest';
  const creator=url.searchParams.get('creator'),term=(url.searchParams.get('query')||'').trim().slice(0,100);
@@ -741,7 +760,7 @@ export default {
     const key='ip:'+Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
     await limitActions(env.DB,key,request.method==='GET'?'public-read':'request',request.method==='GET'?240:40);
    }
-   const anonymous=['profile','connections','profiles','feed','replies','media','discover','post','comments','collections'].includes(path)&&request.method==='GET';
+   const anonymous=['profile','connections','profiles','feed','replies','media','discover','top-creators','post','comments','collections'].includes(path)&&request.method==='GET';
    const me=await user(request,env,!anonymous);
    if(me&&path!=='account-delete'){
     const blocked=await stmt(env.DB,'SELECT user_id FROM account_lifecycle WHERE user_id=?',me.id).first();
@@ -765,6 +784,7 @@ export default {
    else if(path==='pin'&&request.method==='POST')response=send(await pinSave(env.DB,me,await boundedJSON(request)));
    else if(path==='feed'&&request.method==='GET')response=send(await feed(env.DB,url,me));
    else if(path==='discover'&&request.method==='GET')response=send(await discover(env.DB,url,me));
+   else if(path==='top-creators'&&request.method==='GET')response=send(await topCreators(env.DB,url,me));
    else if(path==='post'&&request.method==='GET'){
     const post=await publicPost(env.DB,url,me);
     if(!post)bad(404,'Post unavailable.');

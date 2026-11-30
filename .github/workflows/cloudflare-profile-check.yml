@@ -5,6 +5,7 @@ on:
     paths:
       - "cloudflare/loox-profile-api.js"
       - "test/profile-self-like.test.js"
+      - "test/top-creators.test.js"
       - "api/loox.js"
       - ".github/workflows/cloudflare-profile-check.yml"
 permissions:
@@ -30,7 +31,7 @@ jobs:
           }
           JS
       - name: Check creator self-likes, privacy and notification regression
-        run: node --test test/profile-self-like.test.js test/profile-notifications.test.js
+        run: node --test test/profile-self-like.test.js test/profile-notifications.test.js test/top-creators.test.js
       - name: Verify deployed Cloudflare API health
         run: |
           set -euo pipefail
